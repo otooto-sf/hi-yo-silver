@@ -41,7 +41,7 @@
         #instructionScreen {
             display: none; background: rgba(0, 0, 0, 0.7); padding: 4% 8%;
             border-radius: 12px; border: 2px solid #3498db; width: 85%; max-width: 700px;
-            box-sizing: border-box; backdrop-filter: blur(2px);
+            box-sizing: border-box;
         }
         #instructionScreen h2 { color: #f1c40f; margin-top: 0; margin-bottom: 15px; font-size: clamp(24px, 5vw, 36px); text-shadow: 2px 2px 0 #000; }
         #instructionScreen p.desc { color: white; font-size: clamp(14px, 3vw, 20px); text-align: center; line-height: 1.6; margin-bottom: 20px; text-shadow: 1px 1px 0 #000; }
@@ -1587,8 +1587,7 @@
                 });
             }
 
-            let grad = ctx.createLinearGradient(pf.x, pf.y, pf.x, pf.y + pf.h);
-            grad.addColorStop(0, '#5d4037'); grad.addColorStop(1, '#3e2723');
+            let grad = getCliffGradient(pf.y, pf.h);
             ctx.fillStyle = grad; ctx.fillRect(pf.x, pf.y, pf.w, pf.h);
             ctx.fillStyle = '#689f38'; ctx.fillRect(pf.x, pf.y, pf.w, 12); 
             ctx.fillStyle = 'rgba(0,0,0,0.2)';
@@ -1695,9 +1694,7 @@
                 ctx.stroke();
             }
 
-            let shadowGrad = ctx.createRadialGradient(p.r*0.3, -p.r*0.3, p.r*0.1, 0, 0, p.r);
-            shadowGrad.addColorStop(0, 'rgba(0,0,0,0)');
-            shadowGrad.addColorStop(1, 'rgba(0,0,0,0.6)');
+            let shadowGrad = getPlanetShadowGradient(p.r);
             ctx.fillStyle = shadowGrad;
             ctx.beginPath(); ctx.arc(0, 0, p.r, 0, Math.PI * 2); ctx.fill();
 
@@ -1714,9 +1711,7 @@
 
         updateEnvironment();
 
-        const gradient = ctx.createLinearGradient(0, 0, 0, canvas.height);
-        gradient.addColorStop(0, currentEnv.bgTop); gradient.addColorStop(0.5, currentEnv.bgMid); gradient.addColorStop(1, currentEnv.bgBottom);
-        ctx.fillStyle = gradient; ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.fillStyle = getBgGradient(); ctx.fillRect(0, 0, canvas.width, canvas.height);
 
         if (currentEnv.starA > 0) {
             stars.forEach(s => {
@@ -1842,7 +1837,55 @@
         if (gameState === 'INSTRUCTION') { ctx.fillStyle = "rgba(0, 0, 0, 0.5)"; ctx.fillRect(0, 0, canvas.width, canvas.height); }
     }
 
-    function gameLoop() { update(); draw(); requestAnimationFrame(gameLoop); }
+    // --- Performance: cached gradients (avoid recreating them every frame) ---
+    let bgGradientCache = null; let bgGradientKey = '';
+    function getBgGradient() {
+        const key = currentEnv.bgTop + '|' + currentEnv.bgMid + '|' + currentEnv.bgBottom;
+        if (key !== bgGradientKey) {
+            bgGradientCache = ctx.createLinearGradient(0, 0, 0, canvas.height);
+            bgGradientCache.addColorStop(0, currentEnv.bgTop); bgGradientCache.addColorStop(0.5, currentEnv.bgMid); bgGradientCache.addColorStop(1, currentEnv.bgBottom);
+            bgGradientKey = key;
+        }
+        return bgGradientCache;
+    }
+    const cliffGradientCache = new Map();
+    function getCliffGradient(y, h) {
+        const key = y + '|' + h;
+        let g = cliffGradientCache.get(key);
+        if (!g) {
+            g = ctx.createLinearGradient(0, y, 0, y + h);
+            g.addColorStop(0, '#5d4037'); g.addColorStop(1, '#3e2723');
+            cliffGradientCache.set(key, g);
+        }
+        return g;
+    }
+    const planetShadowCache = new Map();
+    function getPlanetShadowGradient(r) {
+        let g = planetShadowCache.get(r);
+        if (!g) {
+            g = ctx.createRadialGradient(r * 0.3, -r * 0.3, r * 0.1, 0, 0, r);
+            g.addColorStop(0, 'rgba(0,0,0,0)');
+            g.addColorStop(1, 'rgba(0,0,0,0.6)');
+            planetShadowCache.set(r, g);
+        }
+        return g;
+    }
+
+    // --- Fixed timestep: game speed no longer depends on the display frame rate ---
+    const STEP_MS = 1000 / 60;
+    let lastTime = null; let accMs = 0;
+    function gameLoop(now) {
+        requestAnimationFrame(gameLoop);
+        if (lastTime === null) { lastTime = now; draw(); return; }
+        let elapsed = now - lastTime; lastTime = now;
+        if (elapsed > 250) elapsed = 250;
+        accMs += elapsed;
+        let steps = 0;
+        while (accMs >= STEP_MS && steps < 5) { update(); accMs -= STEP_MS; steps++; }
+        if (steps === 5) accMs = 0;
+        draw();
+    }
+    document.addEventListener('visibilitychange', () => { if (document.hidden) { lastTime = null; accMs = 0; } });
 
     preloadAllAssets();
     requestAnimationFrame(gameLoop);
