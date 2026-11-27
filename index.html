@@ -1653,21 +1653,22 @@
         }
     }
 
-    function drawCelestial(img, x, y, size, fallbackColor, isMoon) {
+    function drawCelestial(img, x, y, size, fallbackColor, isMoon, c) {
+        c = c || ctx;
         if(img && img.complete && img.naturalWidth > 0) {
             let w = size * 2;
             let h = w * (img.naturalHeight / img.naturalWidth);
-            ctx.drawImage(img, x - w/2, y - h/2, w, h);
+            c.drawImage(img, x - w/2, y - h/2, w, h);
         } else {
-            ctx.fillStyle = fallbackColor;
-            ctx.beginPath(); ctx.arc(x, y, size, 0, Math.PI * 2); ctx.fill();
+            c.fillStyle = fallbackColor;
+            c.beginPath(); c.arc(x, y, size, 0, Math.PI * 2); c.fill();
             if(isMoon && size > 30) {
-                ctx.fillStyle = "rgba(0, 0, 0, 0.15)";
+                c.fillStyle = "rgba(0, 0, 0, 0.15)";
                 let r = size;
-                ctx.beginPath(); ctx.arc(x - r*0.3, y - r*0.2, r*0.15, 0, Math.PI*2); ctx.fill();
-                ctx.beginPath(); ctx.arc(x + r*0.4, y + r*0.1, r*0.2, 0, Math.PI*2); ctx.fill();
-                ctx.beginPath(); ctx.arc(x - r*0.1, y + r*0.4, r*0.1, 0, Math.PI*2); ctx.fill();
-                ctx.beginPath(); ctx.arc(x + r*0.2, y - r*0.4, r*0.12, 0, Math.PI*2); ctx.fill();
+                c.beginPath(); c.arc(x - r*0.3, y - r*0.2, r*0.15, 0, Math.PI*2); c.fill();
+                c.beginPath(); c.arc(x + r*0.4, y + r*0.1, r*0.2, 0, Math.PI*2); c.fill();
+                c.beginPath(); c.arc(x - r*0.1, y + r*0.4, r*0.1, 0, Math.PI*2); c.fill();
+                c.beginPath(); c.arc(x + r*0.2, y - r*0.4, r*0.12, 0, Math.PI*2); c.fill();
             }
         }
     }
@@ -1711,12 +1712,15 @@
 
         updateEnvironment();
 
-        ctx.fillStyle = getBgGradient(); ctx.fillRect(0, 0, canvas.width, canvas.height);
+        drawSky();
 
         if (currentEnv.starA > 0) {
+            const starAlpha = Math.min(currentEnv.starA, 1);
+            const starStyle = `rgba(255, 255, 255, ${starAlpha})`;
+            const starDimStyle = `rgba(255, 255, 255, ${starAlpha * 0.3})`;
             stars.forEach(s => {
-                let twinkle = (Math.random() > 0.95) ? 0.3 : 1;
-                ctx.fillStyle = `rgba(255, 255, 255, ${Math.min(currentEnv.starA, 1) * twinkle})`; ctx.fillRect(s.x, s.y, s.size, s.size);
+                ctx.fillStyle = (Math.random() > 0.95) ? starDimStyle : starStyle;
+                ctx.fillRect(s.x, s.y, s.size, s.size);
             });
         }
 
@@ -1724,17 +1728,6 @@
         if (gameState === 'PLAYING' && score >= 18000) isSpace = true;
         if ((gameState === 'TITLE' || gameState === 'INSTRUCTION') && highScore >= 18000) isSpace = true;
         if (isSpace) drawPlanets();
-
-        ctx.save();
-        if (currentEnv.sunA > 0) {
-            ctx.globalAlpha = currentEnv.sunA;
-            drawCelestial(sunImage, currentEnv.sunX, currentEnv.sunY, currentEnv.sunS, "#ffeb96", false);
-        }
-        if (currentEnv.moonA > 0) {
-            ctx.globalAlpha = currentEnv.moonA;
-            drawCelestial(moonImage, currentEnv.moonX, currentEnv.moonY, currentEnv.moonS, "#ffffff", true);
-        }
-        ctx.restore();
 
         if (currentEnv.mountainA > 0) {
             ctx.fillStyle = `rgba(40, 20, 15, ${currentEnv.mountainA})`;
@@ -1837,6 +1830,40 @@
         if (gameState === 'INSTRUCTION') { ctx.fillStyle = "rgba(0, 0, 0, 0.5)"; ctx.fillRect(0, 0, canvas.width, canvas.height); }
     }
 
+    // --- Performance: pre-rendered sky (gradient + sun + moon change only slowly;
+    //     redraw the offscreen canvas only when a quantized key changes, then blit) ---
+    const skyCanvas = document.createElement('canvas');
+    const skyCtx = skyCanvas.getContext('2d');
+    let skyKey = '';
+    function drawSky() {
+        if (skyCanvas.width !== canvas.width || skyCanvas.height !== canvas.height) {
+            skyCanvas.width = canvas.width; skyCanvas.height = canvas.height; skyKey = '';
+        }
+        const q = (v, s) => Math.round(v / s) * s;
+        const key = currentEnv.bgTop + '|' + currentEnv.bgMid + '|' + currentEnv.bgBottom
+            + '|' + q(currentEnv.sunX, 3) + '|' + q(currentEnv.sunY, 3) + '|' + q(currentEnv.sunS, 2) + '|' + q(currentEnv.sunA, 0.05)
+            + '|' + q(currentEnv.moonX, 3) + '|' + q(currentEnv.moonY, 3) + '|' + q(currentEnv.moonS, 2) + '|' + q(currentEnv.moonA, 0.05)
+            + '|' + ((sunImage && sunImage.complete && sunImage.naturalWidth > 0) ? 1 : 0)
+            + '|' + ((moonImage && moonImage.complete && moonImage.naturalWidth > 0) ? 1 : 0);
+        if (key !== skyKey) {
+            skyKey = key;
+            const g = skyCtx.createLinearGradient(0, 0, 0, skyCanvas.height);
+            g.addColorStop(0, currentEnv.bgTop); g.addColorStop(0.5, currentEnv.bgMid); g.addColorStop(1, currentEnv.bgBottom);
+            skyCtx.fillStyle = g; skyCtx.fillRect(0, 0, skyCanvas.width, skyCanvas.height);
+            skyCtx.save();
+            if (currentEnv.sunA > 0) {
+                skyCtx.globalAlpha = Math.max(0, Math.min(1, currentEnv.sunA));
+                drawCelestial(sunImage, currentEnv.sunX, currentEnv.sunY, currentEnv.sunS, "#ffeb96", false, skyCtx);
+            }
+            if (currentEnv.moonA > 0) {
+                skyCtx.globalAlpha = Math.max(0, Math.min(1, currentEnv.moonA));
+                drawCelestial(moonImage, currentEnv.moonX, currentEnv.moonY, currentEnv.moonS, "#ffffff", true, skyCtx);
+            }
+            skyCtx.restore();
+        }
+        ctx.drawImage(skyCanvas, 0, 0);
+    }
+
     // --- Performance: cached gradients (avoid recreating them every frame) ---
     let bgGradientCache = null; let bgGradientKey = '';
     function getBgGradient() {
@@ -1883,7 +1910,7 @@
         let steps = 0;
         while (accMs >= STEP_MS && steps < 5) { update(); accMs -= STEP_MS; steps++; }
         if (steps === 5) accMs = 0;
-        draw();
+        if (steps > 0) draw();
     }
     document.addEventListener('visibilitychange', () => { if (document.hidden) { lastTime = null; accMs = 0; } });
 
