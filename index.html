@@ -1898,19 +1898,23 @@
         return g;
     }
 
-    // --- Fixed timestep: game speed no longer depends on the display frame rate ---
-    const STEP_MS = 1000 / 60;
+    // --- Fixed timestep: simulation runs at 120 steps/sec on every device, so the
+    //     game speed no longer depends on the display frame rate. Painting is capped
+    //     at ~90/sec so phones do not have to repaint at full refresh rate. ---
+    const STEP_MS = 1000 / 120;
     let lastTime = null; let accMs = 0;
+    let lastDrawAt = 0; let needDraw = true;
     function gameLoop(now) {
         requestAnimationFrame(gameLoop);
-        if (lastTime === null) { lastTime = now; draw(); return; }
+        if (lastTime === null) { lastTime = now; draw(); lastDrawAt = now; needDraw = false; return; }
         let elapsed = now - lastTime; lastTime = now;
         if (elapsed > 250) elapsed = 250;
         accMs += elapsed;
         let steps = 0;
-        while (accMs >= STEP_MS && steps < 5) { update(); accMs -= STEP_MS; steps++; }
-        if (steps === 5) accMs = 0;
-        if (steps > 0) draw();
+        while (accMs >= STEP_MS && steps < 8) { update(); accMs -= STEP_MS; steps++; }
+        if (steps === 8) accMs = 0;
+        if (steps > 0) needDraw = true;
+        if (needDraw && now - lastDrawAt >= 11) { draw(); lastDrawAt = now; needDraw = false; }
     }
     document.addEventListener('visibilitychange', () => { if (document.hidden) { lastTime = null; accMs = 0; } });
 
